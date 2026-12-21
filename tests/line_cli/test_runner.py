@@ -402,3 +402,136 @@ def test_configure_stdio_survives_missing_streams_under_pythonw(monkeypatch):
     runner.configure_stdio()
     runner.emit({"ok": True})  # must not raise
     runner.log("diagnostic")
+
+
+# ---------------------------------------------------------------- v0.6.0 - v0.9.0 behaviour
+
+
+@pytest.mark.parametrize(
+    ("stderr", "kind", "retryable"),
+    [
+        (
+            'line: 2 chats or contacts are named "Team": Team (Group C1), Team (Group C2)',
+            "ambiguous_name",
+            False,
+        ),
+        (
+            'line: no chat or contact is named "Tea"; similar: Team (Group C1). Use a full ID',
+            "name_not_found",
+            False,
+        ),
+        (
+            "line: LINE rejected the token refresh; run line login to sign in again",
+            "authentication_failed",
+            False,
+        ),
+        (
+            "line: LINE request requires authentication; run line login",
+            "authentication_failed",
+            False,
+        ),
+        ("line: no saved LINE session; run line login", "not_logged_in", False),
+        (
+            "line: Read-only mode is on (--read-only or LINE_CLI_READ_ONLY); send not attempted.",
+            "read_only",
+            False,
+        ),
+        ("line: unknown option --limt; did you mean --limit?", "usage", False),
+        (
+            "line: encrypted attachments cannot use an external media URL",
+            "attachment_external",
+            False,
+        ),
+        (
+            "line: external media URL is blocked by network safety policy",
+            "attachment_external",
+            False,
+        ),
+        (
+            "line: group membership changed during key registration; nothing was sent",
+            "group_member_mismatch",
+            False,
+        ),
+    ],
+)
+def test_classify_error_v09_messages(stderr, kind, retryable):
+    err = runner.classify_error(1, stderr, mutation=False, command="messages")
+    assert (err.kind, err.retryable) == (kind, retryable)
+    assert err.hint
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (["--read-only", "chats", "--json"], False),
+        (["--error-format=json", "--read-only", "send", "C1"], True),
+        (["doctor", "--json"], False),
+        (["invites", "--json"], False),
+        (["invites", "accept", "C1"], True),
+        (["invites", "reject", "C1"], True),
+        (["contacts", "--blocked"], False),
+        (["contacts", "block", "U1"], True),
+        (["contacts", "unblock", "U1"], True),
+        (["read", "C1"], True),
+        (["logout"], True),
+        (["completion", "bash"], False),
+    ],
+)
+def test_is_mutation_v09(args, expected):
+    assert runner.is_mutation(args) is expected
+
+
+def test_reads_get_read_only_flag_and_writes_do_not(fake_line):
+    fake_line.scenario(
+        [
+            rule(["chats", "--json"], stdout=[]),
+            rule(["version"], stdout="line v0.9.0"),
+            rule(["send", "C1", "--stdin"], stdout="{}"),
+            rule(["read", "C1"], stdout="{}"),
+            rule(["invites", "accept", "C1"], stdout="{}"),
+            rule(["contacts", "block", "U1"], stdout="{}"),
+            rule(["logout"], stdout=""),
+            rule(["--read-only", "chats", "--json"], stdout=[]),
+        ]
+    )
+    for args in (
+        ["chats", "--json"],
+        ["--read-only", "chats", "--json"],
+        ["version"],
+        ["send", "C1", "--stdin"],
+        ["read", "C1"],
+        ["invites", "accept", "C1"],
+        ["contacts", "block", "U1"],
+        ["logout"],
+    ):
+        assert runner.run_line(args, stdin_text="x" if "--stdin" in args else None).ok
+    assert fake_line.raw_argv_calls() == [
+        ["--read-only", "chats", "--json"],
+        ["--read-only", "chats", "--json"],  # never doubled
+        ["version"],  # must work on binaries older than v0.6.0
+        ["send", "C1", "--stdin"],
+        ["read", "C1"],
+        ["invites", "accept", "C1"],
+        ["contacts", "block", "U1"],
+        ["logout"],
+    ]
+
+
+def test_read_only_opt_out(fake_line):
+    fake_line.scenario([rule(["chats", "--json"], stdout=[])])
+    assert runner.run_line(["chats", "--json"], read_only=False).ok
+    assert fake_line.raw_argv_calls() == [["chats", "--json"]]
+
+
+def test_old_line_without_read_only_gets_an_update_hint(fake_line):
+    fake_line.scenario(
+        [rule(["chats", "--json"], exit=1, stderr="line: unknown command; run line help")]
+    )
+    # the fake strips --read-only before matching, so emulate v0.5.0 by failing the stripped call
+    result = runner.run_line(["chats", "--json"])
+    assert result.error.kind == "usage" and "older than v0.6.0" in result.error.hint
+
+
+def test_read_only_args_helper():
+    assert runner.read_only_args(["watch", "--json"]) == ["--read-only", "watch", "--json"]
+    assert runner.read_only_args(["--read-only", "watch"]) == ["--read-only", "watch"]

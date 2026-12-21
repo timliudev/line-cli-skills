@@ -1,6 +1,6 @@
 # line-cli setup
 
-Matches line-cli v0.5.0 (verified 2026-10-20)
+Matches line-cli v0.9.0 (checked 2026-12-21 against the v0.9.0 docs and source)
 
 Setup covers installing the `line` binary, signing in, where the session is stored, how tokens
 refresh, Linux keyring and headless storage, checking for updates, and product limits.
@@ -110,7 +110,8 @@ line help
 | Method | Command | Notes |
 | --- | --- | --- |
 | QR (default, experimental) | `line login` | Shows a terminal QR code. Scan with LINE on the phone, approve, enter the PIN if asked. Wait for `Session saved securely` (`docs/CLI.md:74-76`). Needs Letter Sealing enabled on the account; accounts with it disabled are not supported (`docs/CLI.md:120`). |
-| Email and password | `line login --email you@example.com` | Password is read from the terminal with echo off and never saved. Phone verification may follow. |
+| Email and password | `line login --email you@example.com` | Password is read from the terminal with echo off and never saved. Phone verification may follow; if an earlier email login on this device saved a certificate, LINE may skip the PIN (v0.7.0). Add `--require-pin` (`login.py --require-pin`) to always verify with a PIN. |
+| LINE for Chrome (until 2027-01-26) | `line login --transport chrome` | Signs in as LINE for Chrome instead of LEGY. A fallback only: LINE ends LINE for Chrome on 2027-01-26 and a later release removes it. `LINE_CLI_TRANSPORT=legy|chrome` sets the default. |
 | QR URL (sensitive) | `line login --qr-url` | Prints the one-time QR value for a trusted local QR tool. Treat it as a secret (`docs/CLI.md:107-111`). |
 | Replace without asking | `line login --force` | Skips only the "replace saved session?" question (`docs/CLI.md:129-132`). |
 | Headless (Linux) | `line login --headless` | Enrolls host-key storage on a Linux host without an unlocked keyring. See below. |
@@ -123,12 +124,22 @@ Rules that apply to every method:
 - `--email` cannot be combined with `--qr` or `--qr-url` (`login.go:48-50`).
 - If a usable session is saved, login asks before replacing it. Answer no to keep it
   (`login.go:101-139`).
-- Signing in may sign out the LINE Chrome extension or another Chrome-style client, because LINE allows
-  one such session at a time (`docs/CLI.md:10-12`).
-- One device at a time: logging in with line-cli on a second computer invalidates the first.
-  The first then fails with "LINE session was invalidated or replaced by another client; run line
-  login" (classified as `session_replaced`). Ask the user before logging in again; doing so signs
-  the other device out.
+- **LEGY (default since v0.9.0).** `line login` signs in through LEGY, LINE's native endpoint, as a
+  secondary Android device. LINE shows it as an extra Android device, and it may sign out another
+  LINE login of that same type (for example line-cli on another computer). The phone and LINE for
+  Chrome stay signed in. Tell the user before every login.
+- **One device of that type at a time:** logging in with line-cli on a second computer can invalidate
+  the first. The first then fails with "LINE session was invalidated or replaced by another client;
+  run line login" (classified as `session_replaced`). Ask the user before logging in again.
+- **LINE for Chrome ends on 2027-01-26.** A session saved by line-cli v0.8.0 or earlier keeps using
+  LINE for Chrome and works until then. `line doctor` (and `setup.py --doctor`, item `transport`)
+  shows the transport: `legy` or `chrome`. To switch: `line logout` (a write: ask first; it revokes
+  the session on LINE, `--local-only` only deletes the local copy), then `login.py --yes`. The new
+  sign-in does not reuse the old certificate or Letter Sealing keys. On LEGY some official and
+  business accounts are shown without a name, and `line watch` long-polls instead of streaming.
+  If LINE stops accepting the built-in app version before a line-cli update,
+  `LINE_CLI_LEGY_APP_VERSION` (for example `26.7.1`) overrides it.
+- `login.py` also accepts `--require-pin` (with `--email`) and `--transport legy|chrome`.
 - The login window opened by `login.py` closes itself 3 seconds after a successful login. On
   failure or cancel it stays open with the error and waits for Enter.
 - `setup.py --install` reports a `verification` object: the installer script's SHA-256 against the

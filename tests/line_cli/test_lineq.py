@@ -92,9 +92,7 @@ def test_resolve_substring_candidates_exact_ranked_first(fake_line):
 
 
 def test_resolve_single_substring_match_resolves(fake_line):
-    fake_line.scenario(
-        [chats_rule("Bo", [chat(GID, "Bo-fans", 99)]), contacts_rule("Bo", [])]
-    )
+    fake_line.scenario([chats_rule("Bo", [chat(GID, "Bo-fans", 99)]), contacts_rule("Bo", [])])
     payload, code = lineq.resolve_name("Bo")
     assert code == 0 and payload["status"] == "resolved"
     assert payload["id"] == GID and payload["matched_by"] == "substring"
@@ -353,3 +351,34 @@ def test_cli_run_reports_encryption_required(fake_line):
     code, out, _ = run_cli("run", "--yes", "--", "send", UID, "--text", "hi", "--json")
     assert code == 1 and out["error"]["kind"] == "encryption_required"
     assert "LINE could read" in out["error"]["hint"]
+
+
+@pytest.mark.parametrize(
+    "line_args",
+    [
+        ["read", UID],
+        ["invites", "accept", GID],
+        ["invites", "reject", GID],
+        ["contacts", "block", UID],
+        ["contacts", "unblock", UID],
+        ["logout"],
+        ["--read-only", "send", UID, "--stdin"],
+    ],
+)
+def test_cli_run_new_write_commands_need_yes(fake_line, line_args):
+    fake_line.scenario([rule(prefix=[], stdout={})])
+    code, out, _ = run_cli("run", "--", *line_args)
+    assert code == 3 and out["error"]["kind"] == "confirmation_required"
+    assert fake_line.calls() == []
+
+
+def test_cli_run_doctor_and_invites_list_are_reads(fake_line):
+    fake_line.scenario(
+        [rule(["doctor", "--json"], stdout={"checks": []}), rule(["invites", "--json"], stdout={})]
+    )
+    assert run_cli("run", "--", "doctor", "--json")[0] == 0
+    assert run_cli("run", "--", "invites", "--json")[0] == 0
+    assert fake_line.raw_argv_calls() == [
+        ["--read-only", "doctor", "--json"],
+        ["--read-only", "invites", "--json"],
+    ]

@@ -262,3 +262,30 @@ def test_cli_help_and_confirmation_exit_code():
     proc = subprocess.run(base, capture_output=True, text=True)
     assert proc.returncode == 3
     assert json.loads(proc.stdout)["status"] == "confirmation_required"
+
+
+def test_login_warning_describes_legy(fake_line, capsys):
+    fake_line.scenario([rule(["whoami", "--json"], responses=[NOT_LOGGED_IN])])
+    code, out = main([], Launcher(), capsys)
+    assert code == 3
+    assert "extra Android device" in out["message"] and "2027-01-26" in out["message"]
+
+
+def test_login_passes_require_pin_and_transport(fake_line, capsys):
+    fake_line.scenario([rule(["whoami", "--json"], responses=[NOT_LOGGED_IN, resp(0, WHOAMI_OK)])])
+    launcher = Launcher()
+    argv = ["--yes", "--email", "a@example.com", "--require-pin", "--transport", "chrome"]
+    code, out = main(argv, launcher, capsys)
+    assert code == 0
+    assert launcher.calls[0][1] == [
+        "--email",
+        "a@example.com",
+        "--require-pin",
+        "--transport",
+        "chrome",
+    ]
+
+
+def test_require_pin_needs_email(fake_line, capsys):
+    code, out = main(["--yes", "--require-pin"], Launcher(), capsys)
+    assert code == 2 and out["status"] == "failed"

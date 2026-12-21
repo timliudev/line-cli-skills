@@ -2,8 +2,11 @@
 """login - open a NEW terminal window running `line login`, then wait for `whoami` to succeed.
 
 The user scans the QR code (or types a password) in that window; this script never sees
-credentials. Logging in replaces any active LINE Chrome-extension session, so the caller
-must have the user's consent and passes --yes.
+credentials. Since line-cli v0.9.0 a login goes through LEGY and shows up in LINE as an extra
+Android device; it may sign out another LINE login of that type (the phone and LINE for Chrome
+stay signed in). With --transport chrome (until LINE ends LINE for Chrome on 2027-01-26) it
+replaces the Chrome-style session instead. Either way the caller must have the user's consent
+and passes --yes.
 
 Exit codes
   0  logged_in (or already_logged_in)
@@ -52,6 +55,8 @@ LINUX_WRAPPER = (
     f'"$0" "$@" && {{ echo; echo {shlex.quote(DONE_MESSAGE)}; sleep 3; }} '
     f"|| {{ echo; printf '%s ' {shlex.quote(FAILED_MESSAGE)}; read -r _; }}"
 )
+
+TRANSPORTS = ("legy", "chrome")
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 
@@ -265,7 +270,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--yes",
         action="store_true",
-        help="the user agreed that logging in signs out the LINE Chrome extension",
+        help="the user agreed that logging in adds an extra Android device and may sign out "
+        "another LINE login of that type (LEGY) or the Chrome-style session (--transport chrome)",
     )
     parser.add_argument(
         "--timeout",
@@ -284,6 +290,18 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="ADDRESS",
         help="use email/password login (the user types the password in the new "
         "window) instead of the QR code",
+    )
+    parser.add_argument(
+        "--require-pin",
+        action="store_true",
+        help="with --email: always verify with a PIN on the phone (skip the saved device "
+        "certificate, so LINE does not skip the PIN)",
+    )
+    parser.add_argument(
+        "--transport",
+        choices=TRANSPORTS,
+        help="legy (default, LINE's native endpoint) or chrome (LINE for Chrome; works only "
+        "until 2027-01-26)",
     )
     parser.add_argument(
         "--headless",
@@ -308,8 +326,11 @@ def main(argv: list[str] | None = None, *, launcher: Launcher | None = None) -> 
         runner.emit(
             {
                 "status": "confirmation_required",
-                "message": "Logging in signs the LINE Chrome extension (or any other Chrome-style "
-                "session) out. Tell the user, get a clear yes, then rerun with --yes.",
+                "message": "Logging in (LEGY, line-cli v0.9.0+) adds an extra Android device to "
+                "LINE account and may sign out another LINE login of that type; the phone and "
+                "LINE for Chrome stay signed in. With --transport chrome (works until "
+                "2027-01-26) it replaces the Chrome-style session instead, e.g. the LINE Chrome "
+                "extension. Tell the user, get a clear yes, then rerun with --yes.",
                 "rerun": "python login.py --yes",
             }
         )
@@ -319,8 +340,15 @@ def main(argv: list[str] | None = None, *, launcher: Launcher | None = None) -> 
     if args.email and not EMAIL_RE.fullmatch(args.email):
         runner.emit({"status": "failed", "error": "--email must look like name@example.com"})
         return EXIT_USAGE
+    if args.require_pin and not args.email:
+        runner.emit({"status": "failed", "error": "--require-pin needs --email"})
+        return EXIT_USAGE
     if args.email:
         extra += ["--email", args.email]
+        if args.require_pin:
+            extra.append("--require-pin")
+    if args.transport:
+        extra += ["--transport", args.transport]
     if args.headless:
         extra.append("--headless")
     payload, code = run_login(

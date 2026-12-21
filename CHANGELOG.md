@@ -5,6 +5,57 @@ All notable changes to this project are documented here. Format based on
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-21
+
+Targets line-cli v0.9.0 (was v0.5.0). The installer scripts are byte-identical from v0.4.0 to
+v0.9.0, so the pinned SHA-256 hashes did not change; `setup.py` now pins v0.9.0 (and v0.6.0-v0.8.0).
+
+Verified live on line-cli v0.9.0 (Windows, a session saved by an older version, so transport
+`chrome`): `line doctor --json`, `lineq.py` chat list and name resolve, `lineq.py` messages read,
+`sync.py` of the personal test group into a temporary archive, and one end-to-end encrypted text
+`send` to that group through `lineq.py run --yes` (with the default `--require-e2ee`).
+Not verified live: `login.py` and `line logout` with the new LEGY transport (a sign-in would end the
+saved session), `line read`, `invites`, `contacts block|unblock`, `watch.py` against the real
+stream, the `authentication_failed` and `read_only` paths against the real CLI (covered by tests
+that use upstream's exact message strings), and sends to a peer with an old Letter Sealing key.
+
+### Changed
+- Error classification follows v0.9.0's wording: `ambiguous_name` and `name_not_found` match the new
+  `N chats or contacts are named "X"` / `no chat or contact is named "X"; similar: ...` messages
+  (the v0.5.0 strings still match); a rejected token refresh is the new non-retryable kind
+  `authentication_failed`; `read_only`, `group_member_mismatch`, `e2ee_receiver_key_rejected` and
+  v0.8.0's external-media errors (`attachment_external`) are recognised. "did you mean" and
+  `unknown option` map to `usage`.
+- Every read the skill runs (`lineq.py`, `sync.py`, `thread.py`, `watch.py`, name lookups, media
+  downloads) now passes line's global `--read-only` flag, so the CLI itself refuses any change even if
+  a command were misclassified. Writes (send, read, react, unsend, invites accept/reject, contacts
+  block/unblock, login, logout) never get it. `version` and `help` are exempt so an older binary can
+  still report its version; an older binary that rejects `--read-only` gets an "update line" hint.
+- `lineq.py run` treats `read`, `invites accept|reject`, `contacts block|unblock` and `logout` as
+  state-changing (needs `--yes`); `doctor`, `completion`, `invites` (list) and `contacts --blocked`
+  etc. are reads. Leading global options (`--read-only`, `--error-format`) are understood.
+- `watch.py` runs `line --read-only watch --json`. The explicit `--json` keeps the NDJSON stream even
+  if a terminal is attached (v0.6.0 prints readable lines on a terminal otherwise). The event shapes
+  are unchanged.
+- Login docs and prompts: v0.9.0 signs in through LEGY, which LINE shows as an extra Android device
+  and which may sign out another LINE login of that type; the phone and LINE for Chrome stay signed
+  in. LINE ends LINE for Chrome on 2027-01-26; a session saved by v0.8.0 or earlier keeps working
+  until then and is switched with `line logout` then `login.py --yes`. The old "signs out the Chrome
+  extension" warning (SKILL.md, `login.py`, README and GUIDE in four languages) is replaced.
+- `setup.py --doctor` has a `transport` item (from `line doctor --offline --json`): a warning for a
+  LINE for Chrome session, ok for LEGY. SKILL.md and the references name `line doctor --json` as the
+  first diagnostic step.
+- The JSON shapes the scripts parse (`chats`, `messages --page`, `--details`, `send`, `download`,
+  `members`, watch events) were compared with v0.5.0 and did not change.
+
+### Added
+- `login.py --require-pin` (with `--email`) and `--transport legy|chrome`.
+- References and SKILL.md cover `line read`, `line invites`, `line doctor`, `line completion`,
+  `chats --unread`, `contacts --userid/--phone/--blocked/block/unblock`, `download --preview`,
+  `logout --local-only` and `--read-only`, with the write actions in the confirm-first list.
+- Tests for the new error strings, `--read-only` placement, the extended mutation rules, login flags
+  and the transport doctor item.
+
 ## [0.3.0] - 2026-10-20
 
 Verified live on line-cli v0.5.0 (Windows, a test group): `sync.py` paging, an end-to-end encrypted

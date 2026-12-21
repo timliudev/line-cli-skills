@@ -1,6 +1,7 @@
 # line-cli JSON output schema
 
-Matches line-cli v0.5.0 (verified 2026-10-20)
+Matches line-cli v0.9.0 (checked 2026-12-21 against the v0.9.0 docs and source); no JSON field changed
+since v0.5.0
 
 All `--json` output goes to stdout as one JSON document (pretty-printed, 2-space indent),
 except `watch`, which writes NDJSON (one object per line). Diagnostics go to stderr.
@@ -201,9 +202,25 @@ Both write one object (`internal/messaging/actions.go:33-38`):
 
 `--json` cannot be combined with `--output -` (binary stdout).
 
+## New commands since v0.5.0 (all `--json`)
+
+- `line doctor --json`: `{"schema_version":1,"checks":[{"id","status","message","next_step"?,"details"?}],
+  "summary":{"pass","warn","fail","skipped"}}`. `status` is `pass`, `warn`, `fail` or `skipped`;
+  `details` values are strings. Check ids: `version`, `install`, `storage`, `session` (`details.transport`
+  is `legy` or `chrome`), `line_auth` (`details.token_issued_at`, `details.refresh_due`), `e2ee_keys`,
+  `clock`, `watch`. Exits 1 only when a check fails; the JSON is still written.
+- `line invites --json`: `{"schema_version":1,"invitations":[{"chat_id","name"|null,"name_status"}]}`.
+- `line read`, `invites accept|reject`, `contacts block|unblock` with `--json`: one receipt object
+  `{action, chat_id, request_sequence}` (plus `message_id` for `read`).
+- `line contacts --userid|--phone --json`: one contact lookup object; `--blocked --json`: contact array.
+- `line chats --unread --json`: the same legacy rows, filtered to `unread_count > 0`.
+- `messages --details --json` can show `content.type: "post_notification"` (Notes, Albums) with a
+  `post` object (`type`, `title?`, `text?`, `url?`, `album_id?`, `preview_count?`).
+
 ## watch events
 
-`line watch` writes one event per line (NDJSON). Source: `internal/events/watch.go:19-25`.
+`line watch --json` writes one event per line (NDJSON; also whenever stdout is not a terminal; a
+terminal without `--json` gets readable lines since v0.6.0, which the skill never uses). Source: `internal/events/watch.go:19-25`.
 Three shapes exist. Consumers should switch on `event`.
 
 ### `message`

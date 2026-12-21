@@ -66,8 +66,13 @@ class FakeLine:
             return []
         return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line]
 
-    def argv_calls(self) -> list[list[str]]:
+    def raw_argv_calls(self) -> list[list[str]]:
+        """Exactly what the skill passed to `line`, including the global `--read-only`."""
         return [c["args"] for c in self.calls()]
+
+    def argv_calls(self) -> list[list[str]]:
+        """Like raw_argv_calls() without a leading global `--read-only` flag."""
+        return [a[1:] if a[:1] == ["--read-only"] else a for a in self.raw_argv_calls()]
 
 
 def rule(args=None, *, prefix=None, exit=0, stdout="", stderr="", responses=None, sleep=0):

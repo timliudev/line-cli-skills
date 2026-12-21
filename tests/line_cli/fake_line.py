@@ -20,11 +20,12 @@ def main() -> int:
     scenario_path = os.environ["FAKE_LINE_SCENARIO"]
     with open(scenario_path, encoding="utf-8") as handle:
         scenario = json.load(handle)
-    args = sys.argv[1:]
+    raw_args = sys.argv[1:]
+    args = raw_args
     stdin = sys.stdin.buffer.read().decode("utf-8", errors="replace")
 
     with open(scenario_path + ".log", "a", encoding="utf-8") as log:
-        log.write(json.dumps({"args": args, "stdin": stdin}, ensure_ascii=False) + "\n")
+        log.write(json.dumps({"args": raw_args, "stdin": stdin}, ensure_ascii=False) + "\n")
 
     state_path = scenario_path + ".state"
     try:
@@ -32,6 +33,11 @@ def main() -> int:
             state = json.load(handle)
     except FileNotFoundError:
         state = {}
+
+    # The skill puts the global `--read-only` in front of read commands; the logged args keep it
+    # (see FakeLine.raw_argv_calls) but scenarios are written without it.
+    if args and args[0] == "--read-only":
+        args = args[1:]
 
     response = {"exit": 1, "stdout": "", "stderr": "line: unknown command; run line help"}
     for index, rule in enumerate(scenario.get("rules", [])):

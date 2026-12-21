@@ -1,9 +1,12 @@
 """Locate and run the upstream ``line`` binary; classify its failures (stdlib only).
 
 Safety rules enforced here (see references/safety.md):
-  * Mutations (send, react, unsend, login, logout, update without --check,
-    auth migrate, and anything unrecognised) get exactly ONE attempt.
+  * Mutations (send, read, react, unsend, invites accept/reject, contacts block/unblock, login,
+    logout, update without --check, auth migrate, and anything unrecognised) get exactly ONE
+    attempt.
   * Only read commands are retried, and only when the session lock is busy (exit 75).
+  * Read commands run under the global ``--read-only`` flag (line-cli v0.6.0+), so the CLI itself
+    refuses any remote change even if this module misclassifies a command.
   * Credentials are never logged: ``login`` output is never surfaced, stdin text is never
     echoed back, and results never contain the raw stderr.
 """
@@ -28,8 +31,33 @@ from .config import Config, current_os, load_config_safe
 
 ENV_NO_COLOR = "NO_COLOR"
 READ_COMMANDS = frozenset(
-    {"chats", "contacts", "members", "messages", "watch", "whoami", "version", "help", "download"}
+    {
+        "chats",
+        "contacts",
+        "members",
+        "messages",
+        "watch",
+        "whoami",
+        "version",
+        "help",
+        "download",
+        "doctor",
+        "completion",
+        "invites",
+    }
 )
+# `contacts block|unblock` and `invites accept|reject` change LINE state even though `contacts`
+# and `invites` themselves only read.
+READ_COMMAND_WRITE_SUBCOMMANDS = {
+    "contacts": frozenset({"block", "unblock"}),
+    "invites": frozenset({"accept", "reject"}),
+}
+READ_ONLY_FLAG = "--read-only"
+# Global options go before the command (line-cli v0.6.0+).
+GLOBAL_FLAG_RE = re.compile(r"--(?:read-only(?:=.*)?|error-format(?:=.*)?)")
+# Never get --read-only: `version` must work on binaries older than v0.6.0 so setup can report
+# the mismatch, and `help` needs no session.
+NO_READ_ONLY_COMMANDS = frozenset({"version", "help"})
 DEFAULT_TIMEOUT = 60.0
 DOWNLOAD_TIMEOUT = 150.0  # upstream transfer timeout is 2 minutes
 UPDATE_TIMEOUT = 300.0
@@ -139,16 +167,33 @@ def _flag_true(args: Sequence[str], name: str) -> bool:
     return False
 
 
+def split_global(args: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Split leading global options (``--read-only``, ``--error-format``) from the command args."""
+    args = list(args)
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--error-format" and i + 1 < len(args):
+            i += 2
+        elif GLOBAL_FLAG_RE.fullmatch(arg):
+            i += 1
+        else:
+            break
+    return args[:i], args[i:]
+
+
 def is_mutation(args: Sequence[str]) -> bool:
     """Anything that changes LINE state, the saved session, or the installed binary.
 
     Unknown commands count as mutations: the safe default is a single attempt.
     """
+    args = split_global(args)[1]
     if not args:
         return False
     command = args[0]
     if command in READ_COMMANDS:
-        return False
+        writes = READ_COMMAND_WRITE_SUBCOMMANDS.get(command)
+        return bool(writes and len(args) > 1 and args[1] in writes)
     if command == "auth":
         return not (len(args) > 1 and args[1] == "status")
     if command == "update":
@@ -175,23 +220,66 @@ def _summarize_stderr(stderr: str, limit: int = 300) -> str:
 # (substring, kind, retryable-for-reads, hint). Matched case-insensitively, first hit wins.
 _STDERR_RULES: tuple[tuple[str, str, bool, str | None], ...] = (
     (
-        "chats or contacts have that name",
+        "read-only mode is on",
+        "read_only",
+        False,
+        "Read-only mode (--read-only or LINE_CLI_READ_ONLY) refused this change; nothing was "
+        "attempted. Unset LINE_CLI_READ_ONLY only if the user wants a write.",
+    ),
+    (
+        # v0.6.0+: `2 chats or contacts are named "X": A (Direct u..)`
+        "chats or contacts are named",
+        "ambiguous_name",
+        False,
+        "Several chats share this name. The error lists up to five candidates with full IDs; "
+        "pass one ID (or `lineq.py resolve NAME`).",
+    ),
+    (
+        "chats or contacts have that name",  # v0.5.0 wording
         "ambiguous_name",
         False,
         "Several chats share this name. Use `lineq.py resolve NAME`, then pass the full ID.",
     ),
     (
-        "no chat or contact has that exact name",
+        "no chat or contact is named",  # v0.6.0+: may continue `; similar: NAME (Group C..)`
+        "name_not_found",
+        False,
+        "Names must match exactly (case-insensitive); a partial name is never used. If the error "
+        "lists similar names with full IDs, ask the user which one, then pass its ID.",
+    ),
+    (
+        "no chat or contact has that exact name",  # v0.5.0 wording
         "name_not_found",
         False,
         "Names must match exactly (case-insensitive). Use `lineq.py resolve NAME` to search.",
     ),
     (
+        "rejected the token refresh",
+        "authentication_failed",
+        False,
+        "LINE rejected the saved session's token refresh; retrying does not help. Ask the user to "
+        "log in again (login.py --yes).",
+    ),
+    (
+        "rejected authentication",
+        "authentication_failed",
+        False,
+        "LINE rejected the saved credentials; retrying does not help. Ask the user to log in "
+        "again (login.py --yes).",
+    ),
+    (
+        "requires authentication",
+        "authentication_failed",
+        False,
+        "No refresh token is stored to recover access. Ask the user to log in again "
+        "(login.py --yes).",
+    ),
+    (
         "invalidated or replaced by another client",
         "session_replaced",
         False,
-        "Another computer or Chrome LINE took over this account's single session. Do not log "
-        "in again without asking the user: logging in here signs that other device out.",
+        "Another client took over this saved session. Do not log in again without asking the "
+        "user: a new login may sign out another LINE login of the same type (see setup.md).",
     ),
     (
         "run line login",
@@ -224,10 +312,30 @@ _STDERR_RULES: tuple[tuple[str, str, bool, str | None], ...] = (
         "LINE no longer serves this attachment; it cannot be downloaded.",
     ),
     (
-        "external media urls",
+        "external media urls",  # v0.5.0 wording
         "attachment_external",
         False,
         "This attachment is an external URL, which the CLI cannot download.",
+    ),
+    (
+        "external media url is blocked",
+        "attachment_external",
+        False,
+        "The attachment points to an external URL the CLI's network safety policy refuses to "
+        "fetch (private address, odd port, too many redirects).",
+    ),
+    (
+        "external media download",
+        "attachment_external",
+        False,
+        "Downloading the attachment from its external URL failed or exceeded the CLI limits.",
+    ),
+    (
+        "cannot use an external media url",
+        "attachment_external",
+        False,
+        "An encrypted attachment cannot be fetched from an external URL; it is never downloaded "
+        "unencrypted.",
     ),
     (
         "still processing",
@@ -275,7 +383,14 @@ _STDERR_RULES: tuple[tuple[str, str, bool, str | None], ...] = (
     ),
     ("invalid options", "usage", False, "Check the flags with `line COMMAND --help`."),
     ("unexpected arguments", "usage", False, "Check the arguments with `line COMMAND --help`."),
+    (
+        "did you mean",  # v0.6.0+ closest-match suggestion, e.g. `unknown option --limt; ...`
+        "usage",
+        False,
+        "The CLI suggested the closest valid command or option; check `line help COMMAND`.",
+    ),
     ("unknown command", "usage", False, "Run `line help` for the command list."),
+    ("unknown option", "usage", False, "Check the flags with `line help COMMAND`."),
     (
         "provide exactly one of",
         "usage",
@@ -283,6 +398,20 @@ _STDERR_RULES: tuple[tuple[str, str, bool, str | None], ...] = (
         "send takes exactly one of --text/--stdin/--file/--image.",
     ),
     ("limit must be", "usage", False, None),
+    (
+        "group membership changed during key registration",
+        "group_member_mismatch",
+        False,
+        "Nothing was sent: the group changed while its key was registered. A single new `send` "
+        "may be tried once the user agrees.",
+    ),
+    (
+        "rejected the recipient's letter sealing key",
+        "e2ee_receiver_key_rejected",
+        False,
+        "Nothing was sent: LINE rejected the recipient's encryption key (their device may have "
+        "changed). A single new `send` may be tried once the user agrees.",
+    ),
     ("dial tcp", "network", True, None),
     ("no such host", "network", True, None),
     ("connection refused", "network", True, None),
@@ -408,6 +537,7 @@ class LineResult:
 
 
 def default_timeout(args: Sequence[str]) -> float:
+    args = split_global(args)[1]
     command = args[0] if args else ""
     if command == "download":
         return DOWNLOAD_TIMEOUT
@@ -483,11 +613,18 @@ def _invoke(
     )
 
 
+def read_only_args(args: Sequence[str]) -> list[str]:
+    """``args`` with the global ``--read-only`` flag in front, unless it is already there."""
+    args = list(args)
+    return args if split_global(args)[0].count(READ_ONLY_FLAG) else [READ_ONLY_FLAG, *args]
+
+
 def start_line(binary: str, args: Sequence[str]) -> subprocess.Popen[bytes]:
     """Start ``line ARGS`` as a long-running child with piped stdout and stderr (for ``watch``).
 
     The caller owns the process: read both pipes, and terminate it when done. No retry happens
     here; the child gets the same clean environment as ``run_line`` and no console window.
+    The caller passes ``--read-only`` itself when the command only reads.
     """
     kwargs: dict[str, Any] = {}
     if sys.platform.startswith("win"):
@@ -522,11 +659,21 @@ def run_line(
     backoff: float = DEFAULT_BACKOFF,
     cwd: str | None = None,
     env: Mapping[str, str] | None = None,
+    read_only: bool = True,
 ) -> LineResult:
-    """Run ``line ARGS`` once (mutations) or with busy-retry (reads) and classify the outcome."""
+    """Run ``line ARGS`` once (mutations) or with busy-retry (reads) and classify the outcome.
+
+    Reads get the global ``--read-only`` flag in front (see ``read_only``): the CLI then refuses
+    any remote change itself. Pass ``read_only=False`` to omit it.
+    """
     argv = _validate_args(args)
     mutation = is_mutation(argv)
-    command = argv[0] if argv else ""
+    command = (split_global(argv)[1] or [""])[0]
+    flagged = False
+    if read_only and not mutation and command and command not in NO_READ_ONLY_COMMANDS:
+        with_flag = read_only_args(argv)
+        flagged = with_flag != argv
+        argv = with_flag
 
     if binary is None:
         located = find_line(config)
@@ -596,6 +743,14 @@ def run_line(
             )
 
         error = classify_error(code, stderr, mutation=mutation, command=command)
+        if flagged and error.kind == "usage" and "unknown command" in stderr.lower():
+            error = ErrorInfo(
+                "usage",
+                error.message,
+                False,
+                "This `line` does not know --read-only, so it is older than v0.6.0. Update it "
+                "with `python setup.py --install` (needs the user's confirmation).",
+            )
 
         # Partial result: messages / contacts --mid exit 1 but still wrote the full JSON (a list,
         # or a `messages --page` / `--details` object with its `messages` list).

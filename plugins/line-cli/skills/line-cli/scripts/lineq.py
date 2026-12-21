@@ -242,7 +242,14 @@ def _guard(line_args: list[str], yes: bool) -> dict[str, Any] | None:
             "message": "no line arguments given after `--`",
             "retryable": False,
         }
-    command = line_args[0]
+    command_args = runner.split_global(line_args)[1]
+    if not command_args:
+        return {
+            "kind": "usage",
+            "message": "no line command given after the global options",
+            "retryable": False,
+        }
+    command = command_args[0]
     if command == "login":
         return {
             "kind": "usage",
@@ -250,7 +257,7 @@ def _guard(line_args: list[str], yes: bool) -> dict[str, Any] | None:
             "retryable": False,
         }
     if command == "watch" and not any(
-        re.fullmatch(r"--?(timeout|limit)(=.*)?", a) for a in line_args[1:]
+        re.fullmatch(r"--?(timeout|limit)(=.*)?", a) for a in command_args[1:]
     ):
         return {
             "kind": "usage",
@@ -266,8 +273,9 @@ def _guard(line_args: list[str], yes: bool) -> dict[str, Any] | None:
     if runner.is_mutation(line_args) and not yes:
         return {
             "kind": "confirmation_required",
-            "message": "this command changes state (send/react/unsend/logout/update/auth migrate); "
-            "ask the user, then rerun with --yes",
+            "message": "this command changes state (send/read/react/unsend/invites accept|reject/"
+            "contacts block|unblock/logout/update/auth migrate); ask the user, then rerun with "
+            "--yes",
             "retryable": False,
         }
     return None
@@ -279,9 +287,10 @@ def with_e2ee_policy(line_args: list[str], *, allow_non_e2ee: bool) -> list[str]
     Since v0.5.0 `line send` silently falls back to HTTPS/TLS when LINE reports that a chat has
     no end-to-end encryption, and LINE can then read the content. The skill blocks that by default.
     """
-    if not line_args or line_args[0] != "send" or allow_non_e2ee:
+    command_args = runner.split_global(line_args)[1]
+    if not command_args or command_args[0] != "send" or allow_non_e2ee:
         return line_args
-    if runner._flag_true(line_args[1:], "require-e2ee"):
+    if runner._flag_true(command_args[1:], "require-e2ee"):
         return line_args
     return [*line_args, "--require-e2ee"]  # line wants options after the chat
 

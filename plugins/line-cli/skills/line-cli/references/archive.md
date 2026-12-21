@@ -1,6 +1,6 @@
 # Local archive and sync.py
 
-Matches line-cli v0.5.0 (verified 2026-10-20)
+Matches line-cli v0.9.0 (checked 2026-12-21 against the v0.9.0 docs and source)
 
 `line` keeps no message history; it serves the chat's available history in pages of at most 100
 (`messages --page --json`). `sync.py` builds the history on the user's machine: it pages back from

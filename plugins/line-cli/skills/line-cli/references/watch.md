@@ -1,6 +1,6 @@
 # broadcast.py and watch.py
 
-Matches line-cli v0.5.0 (verified 2026-10-20)
+Matches line-cli v0.9.0 (checked 2026-12-21 against the v0.9.0 docs and source)
 
 Two scripts built on the same primitives as `sync.py`: `broadcast.py` sends one message to many
 chats (dry run first), `watch.py` keeps the archive live from `line watch` and notifies for VIP
@@ -72,7 +72,8 @@ watch.py [--archive NAME_OR_ID ...] [--archive-all] [--vip NAME_OR_ID ...] [--no
 
 How it works:
 
-1. It resolves the VIP and archive lists (below), then starts `line watch --json` and reads its events:
+1. It resolves the VIP and archive lists (below), then starts `line --read-only watch --json` (`--json` so a
+   terminal never switches it to readable lines; `--read-only` because it only reads) and reads its events:
    - `message` of an **archived chat** (see "Which chats are archived"): the message is appended to
      `<archive>/<chat folder>/messages.jsonl` at once, unless its ID is already there (dedupe by
      message ID; replayed events are harmless). An allowlisted chat without a folder gets a bare-ID

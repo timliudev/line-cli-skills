@@ -1,11 +1,12 @@
 # line-cli command reference
 
-Matches line-cli v0.5.0 (verified 2026-10-20 against `line COMMAND --help` and docs/CLI.md at the
-v0.5.0 tag)
+Matches line-cli v0.9.0 (checked 2026-12-21 against docs/CLI.md, docs/JSON.md and the source at the
+v0.9.0 tag; read paths also run live on v0.9.0)
 
 Source paths are relative to the upstream repo [kongesque/line-cli](https://github.com/kongesque/line-cli).
-Source line numbers were taken from a v0.4.0 checkout (`d3e79ff`); v0.5.0 moved code around, so
-treat them as pointers, not exact lines. Options added in v0.5.0 cite docs/CLI.md sections instead.
+Source line numbers were taken from a v0.4.0 checkout (`d3e79ff`); later releases moved code
+around, so treat them as pointers, not exact lines. Options added since cite docs/CLI.md sections.
+Commands and options new in v0.6.0-v0.9.0 are collected in "New since v0.5.0" below.
 
 ## Contents
 
@@ -14,6 +15,7 @@ treat them as pointers, not exact lines. Options added in v0.5.0 cite docs/CLI.m
 - help / version
 - whoami
 - logout
+- doctor, read, invites, completion (new since v0.5.0)
 - contacts
 - chats
 - members
@@ -31,7 +33,10 @@ treat them as pointers, not exact lines. Options added in v0.5.0 cite docs/CLI.m
 
 ## Global behavior
 
-- `line` with no arguments, `line help`, `line --help`, `line -h` print help and exit 0.
+- `line` with no arguments, `line help [COMMAND]`, `line --help`, `line -h` print help to **stdout**
+  and exit 0 (v0.6.0; it used to be stderr). Errors are one line on stderr, without the usage dump.
+  A mistyped command or option suggests the closest match (`unknown option --limt; did you mean
+  --limit?`); option values are never echoed.
   `line --version` is the same as `line version` (internal/cli/cli.go:84-89).
 - Unknown command: `unknown command; run line help` (cli.go:121), exit 1.
 - Invalid flags: `invalid options; run line <command> --help`, exit 1.
@@ -49,8 +54,15 @@ treat them as pointers, not exact lines. Options added in v0.5.0 cite docs/CLI.m
   `messages`, `send`, `download`, `react`, `unsend`. Default `0` (no deadline), except `download`
   (`2m`). The deadline covers name and message lookup, authentication recovery, key preparation
   and transfers; a deadline failure exits 1 (docs/CLI.md "Saved sessions and cancellation").
+- `--read-only` (global, **before** the command; or `LINE_CLI_READ_ONLY=1`, v0.6.0): refuses every
+  remote change (`send`, `read`, `react`, `unsend`, `invites accept|reject`, `contacts
+  block|unblock`, `login`, `logout`, `auth migrate`, installing with `update`) before any prompt,
+  lock, credential access or network request, with JSON error code `read_only`. Reads, `watch`,
+  `download`, `doctor`, `update --check` keep working. Any other `LINE_CLI_READ_ONLY` value than
+  `1`/`true`/`0`/`false` makes every command fail. The skill adds `--read-only` to every command it
+  classifies as a read (not to `version`/`help`, so an older binary can still report its version).
 - `--error-format=json` (global, **before** the command): one structured error object on stderr
-  for the core commands and `auth status`; stdout keeps its normal success/partial format and it
+  for the core commands (now also `invites`, `read`, `doctor`, `completion`) and `auth status`; stdout keeps its normal success/partial format and it
   disables prompts. `login`, `logout`, `auth migrate`, `watch` and `update` reject it
   (docs/JSON.md "Errors"). The skill's scripts still parse the text errors.
 - Every command that touches the session takes a session lock. If another process
@@ -61,12 +73,12 @@ treat them as pointers, not exact lines. Options added in v0.5.0 cite docs/CLI.m
 
 | Class | Commands | Notes |
 | --- | --- | --- |
-| Local only, no LINE contact | `help`, `version`, `auth status`, `auth migrate`, `logout` | `auth status --check` writes a local probe to test storage. |
+| Local only, no LINE contact | `help`, `version`, `completion`, `auth status`, `auth migrate`, `doctor --offline` | `auth status --check` writes a local probe to test storage. |
 | Network, no LINE login | `update --check`, `update` | Contacts the GitHub release API. `update` (without `--check`) replaces the executable when it can self-update. |
-| Read-only remote | `whoami`, `contacts`, `chats`, `members`, `messages`, `download` | `download` also writes a new local file. Reading does not mark messages as read (docs/CLI.md:234). |
+| Read-only remote | `whoami`, `contacts` (incl. `--mid/--userid/--phone/--blocked`), `chats`, `members`, `messages`, `invites` (list), `doctor`, `download` | `download` also writes a new local file. Reading does not mark messages as read; only `read` does. |
 | Read-only remote, long-running | `watch` | Writes a local resume checkpoint in session storage (internal/events/watch.go:124-131, 200-203). No LINE mutation. |
-| Remote mutation | `send`, `react`, `unsend`, `login` | Each is attempted once. Never retried automatically (TOKEN_SESSION.md; docs/CLI.md:260-262). |
-| Local destructive | `logout`, `auth migrate --storage=headless`, `update` (installs) | `logout` removes the local session only; it does not revoke it on LINE (docs/CLI.md:489). |
+| Remote mutation | `send`, `read`, `react`, `unsend`, `invites accept\|reject`, `contacts block\|unblock`, `login`, `logout` | Each is attempted once. Never retried automatically. `read` shows "Read" to others; `login` and `logout` change the LINE-side session. All need the user's explicit yes. |
+| Local destructive | `auth migrate --storage=headless`, `update` (installs), `logout --local-only` | Since v0.8.0 plain `logout` also revokes the session on LINE. |
 
 ## help / version
 
@@ -88,12 +100,14 @@ line whoami [--json] [--show-ids]
 ## logout
 
 ```
-line logout
+line logout [--local-only] [--timeout DURATION]
 ```
 
-- No flags. Deletes the local session (cli.go:146-151). Output:
-  `Signed out on this device. Your LINE account remains active on your phone.`
-- Local destructive. Does not revoke the session on LINE (docs/CLI.md:489).
+- Since v0.8.0 it revokes this device's session on LINE (`logoutV2`, `--timeout` default `15s`) and
+  then deletes the saved credentials. It does not sign out the phone or other devices. If LINE says
+  the session is already signed out, local credentials are still removed; if revoking fails (for
+  example offline) the credentials are kept. `--local-only` deletes them without contacting LINE.
+- **Write action**: it ends the login, so ask the user first. Refused under `--read-only`.
 - No `--json`.
 
 ## contacts
@@ -118,6 +132,12 @@ line contacts --mid USER_MID [--mid USER_MID ...] [--json]
 - `--show-ids` (bool, default false): human output only; prints the MID under a name
   when the name differs from the MID (contacts.go:111-113).
 - `--json` (bool): list output is the `line.Contact` array; `--mid` output is the lookup array.
+- v0.8.0 lookups (reads; none adds a friend; each cannot be combined with `--search`/`--limit`/each
+  other): `--userid HANDLE` (public LINE ID, leading `@` optional), `--phone +CCNUMBER`
+  (international number), `--blocked` (blocked contacts and recommendations). `--userid`/`--phone`
+  exit 1 with `not_found` when nobody matches.
+- `contacts block USER_MID` / `contacts unblock USER_MID` (v0.8.0, **write**): full user MID only,
+  one attempt, refused under `--read-only`. `--json` gives `{action, chat_id, request_sequence}`.
 - Remote read. Friend list is fetched in batches of 100 (contacts.go:146).
 
 ## chats
@@ -132,6 +152,9 @@ line chats [--search TEXT] [--all] [--limit N] [--show-ids] [--json]
   inactive chats (chats.go:56, 77-88).
 - `--limit` (int, default 20): `0` means all. Negative is rejected (chats.go:40-42).
   With `--json` and no explicit `--limit`, all rows are returned (chats.go:67-69).
+- `--unread` (bool, v0.6.0): only chats whose reported unread count is above zero (unknown counts
+  are excluded). Works with `--search`, `--limit`, `--all`, `--show-ids`, `--json`, `--details`.
+  Listing never marks anything read.
 - `--show-ids` (bool): human output; shows the ID under each row, and always for rows without
   a name (chats.go:115-119).
 - `--json` (bool): see the legacy-JSON note below and json-schema.md.
@@ -294,8 +317,12 @@ line download CHAT --message MESSAGE_ID --output - | consumer
 - `--json` (bool): JSON summary `{path, bytes, message_id}` (download.go:151-157).
 - Supported types: image (1), video (2), audio (3), file (14), each at most 20 MiB
   (files.go:28-43, 160-162). Default command deadline 2 minutes (`--timeout` overrides it).
-- Not supported: messages with an external `DOWNLOAD_URL` (files.go:157-158). Other content
-  types have status `unsupported`.
+- `--preview N` (v0.8.0): download Album preview thumbnail N (1-based, default 1) of a same-chat
+  Album post (`content.post.preview_count > 0` in `messages --details --json`).
+- Non-encrypted messages with an external `DOWNLOAD_URL` (official-account or CDN media) are
+  downloaded since v0.8.0 over a locked-down connection (public addresses only, standard ports, at
+  most 3 redirects, 20 MiB, no LINE credentials sent). Encrypted ones are rejected. Notes and other
+  content types have status `unsupported` (`unsupported_content`).
 - Encrypted media is authenticated before any byte is written (files.go:233-238).
 - Reading or downloading never registers a group key (docs/CLI.md:287).
 - Local write: creates one new file at PATH. The parent directory must already exist.
@@ -303,11 +330,12 @@ line download CHAT --message MESSAGE_ID --output - | consumer
 ## watch
 
 ```
-line watch [--from-now] [--limit N] [--timeout DURATION]
+line watch [--json] [--verbose] [--from-now] [--limit N] [--timeout DURATION]
 ```
 
-- `--json` (bool, default true): output is always NDJSON. `--json=false` is rejected
-  (watch.go:20, 30).
+- Since v0.6.0, **attached to a terminal** `watch` prints one readable line per message instead of
+  JSON; piped or redirected output, and `--json`, keep the NDJSON stream. Scripts (and the skill's
+  `watch.py`) always pass `--json`. `--verbose` adds non-message events to the readable output.
 - `--from-now` (bool, default false): discards the saved checkpoint and starts at the current
   revision (watch.go:21, 124-131).
 - `--limit` (int, default 0): stop after N emitted events. `0` = continuous (watch.go:22).
@@ -323,12 +351,18 @@ line watch [--from-now] [--limit N] [--timeout DURATION]
 ## login
 
 ```
-line login [--qr | --email ADDRESS] [--qr-url] [--force] [--headless]
+line login [--qr | --email ADDRESS [--require-pin]] [--qr-url] [--force] [--headless] [--transport legy|chrome]
 ```
 
-- Remote: contacts LINE and replaces the local session. LINE allows one Chrome-style session
-  at a time, so this may sign out LINE for Chrome or another Chrome-style client
-  (internal/cli/login.go:88-90; docs/CLI.md:10-12).
+- Remote: contacts LINE and replaces the local session. Since v0.9.0 the default transport is
+  **LEGY**, LINE's native endpoint: LINE shows it as an extra Android device and it may sign out
+  another LINE login of that type. The phone and LINE for Chrome stay signed in. `--transport
+  chrome` (or `LINE_CLI_TRANSPORT=chrome`) signs in as LINE for Chrome instead, only until LINE ends
+  it on 2027-01-26; that replaces the previous Chrome-style session. A saved session keeps the
+  transport it signed in with. To move a Chrome session to LEGY: `line logout`, then `line login`
+  (certificate and Letter Sealing keys are not reused across transports).
+- `--require-pin` (v0.7.0, needs `--email`): always verify with a PIN on the phone. Without it,
+  `--email` sends the device certificate saved by an earlier email login, so LINE may skip the PIN.
 - `--qr` (bool): default method. Shows a terminal QR code. Requires an interactive terminal
   (login.go:57-59).
 - `--email` (string): password login. Requires a non-empty address and cannot be combined with
@@ -344,6 +378,35 @@ line login [--qr | --email ADDRESS] [--qr-url] [--force] [--headless]
   explicit `yes` consent (auth.go:127-163). Not an unattended mode.
 - Login success prints `Signed in as <name>. Session saved securely.` then `Next: line chats`.
 - If the user keeps the existing session, login prints `Kept the existing session.` and exits 0.
+
+## New since v0.5.0
+
+```
+line doctor [--offline] [--json]
+line read CHAT [--message ID] [--json]
+line invites [--json]
+line invites accept|reject GROUP_ID [--json]
+line completion bash|zsh|fish|powershell
+```
+
+- `doctor` (read, changes nothing, works signed out and under `--read-only`): checks version and
+  other copies on PATH, storage, the saved session (`session` check has `details.transport` =
+  `legy` or `chrome`), LINE sign-in (one profile read), Letter Sealing keys (count), clock and
+  watcher. `--json` gives `schema_version: 1`, `checks[]` (`id`, `status` pass/warn/fail/skipped,
+  `message`, optional `next_step`, string `details`) and `summary`; exit 1 only when a check fails.
+  `line_auth` details have `token_issued_at` and `refresh_due`. `--offline` skips the network
+  checks. It prints no tokens, IDs, names or messages. **Run it first when something is wrong.**
+- `read` (**write**): marks a chat read, so others see "Read". It is the only command that sends
+  read receipts. Without `--message` it marks up to the newest message from someone else among the
+  latest 50 (`message_not_found` if none). One attempt; JSON `{action:"read", chat_id, message_id,
+  request_sequence}`.
+- `invites` lists pending group invitations (`schema_version: 1`, `invitations[]` with `chat_id`,
+  nullable `name`, `name_status`). `accept`/`reject` (**write**) take a full group ID that must be
+  in the pending list; one attempt each; accepting never registers a group key.
+- `completion` prints a static shell completion script; no session, no network.
+- Naming a chat (all commands): only a unique exact name (case-insensitive) resolves. Without a
+  terminal, a name that matches nothing or several fails and lists up to five similar names with
+  full IDs; a similar name is never used automatically.
 
 ## auth status
 
@@ -398,13 +461,14 @@ line update [--check] [--json]
 
 1. Always use `--json` when parsing output. Parse stdout only; read stderr for diagnostics.
 2. Pass the chat as a full ID (from `line chats --json` or `--show-ids`) rather than a name.
-   Names must be unique and exact (chats.go:194-244). Duplicate names exit 1 with a message that
-   asks you to choose a full ID.
+   Names must be unique and exact. Duplicate or unknown names exit 1 with a message that lists up
+   to five similar names with full IDs.
 3. `send`: use `--stdin` for multi-line text, or `--text` for short messages. Remember that
    `--stdin` keeps the trailing newline.
 4. `download`: always pass `--output PATH` (new path) or `--output -` piped to a consumer with
    `set -o pipefail`. Do not use shell `>` redirection to a file that may already exist.
 5. `watch`: consumers must deduplicate by `revision` (docs/CLI.md:329-330).
 6. `login` cannot run without a real TTY. An agent cannot complete it. Ask the user to run it.
+   Put `--read-only` before the command for anything that only reads.
 7. Remote mutations are never retried by the CLI. Retrying is your decision; check LINE first
    (errors.md).

@@ -5,15 +5,16 @@ license: MIT
 compatibility: Requires the `line` binary from kongesque/line-cli (the skill can install it) and Python 3.11+. Windows, macOS and Linux.
 metadata:
   upstream: https://github.com/kongesque/line-cli
-  line-cli-version: v0.5.0
+  line-cli-version: v0.9.0
 ---
 
 # line-cli
 
 Lets the agent work with the user's **personal LINE account** through the unofficial
 [kongesque/line-cli](https://github.com/kongesque/line-cli) (`line`). Reads are free to run.
-Writes (send, react, unsend, login, logout, update) reach other people or change the login, so they
-always need the user's explicit yes.
+Writes (send, read receipts, react, unsend, group-invite accept/reject, contact block/unblock,
+login, logout, update) reach other people or change the login, so they always need the user's
+explicit yes. Reads run with line's `--read-only` switch, so the CLI itself refuses any change.
 
 Talk to the user in their own language. Many users are not technical: no jargon, no raw JSON, no
 command lines unless they ask. Say what you are doing and why in one plain sentence.
@@ -65,24 +66,31 @@ Run this the first time, and whenever a command says `line` is missing or the us
    nothing is pinned or verified by this skill. On Linux the latter means the keyring packages are missing: show the
    `sudo ...` command to the user and let them run it. Never run `sudo` yourself. A freshly
    installed `line` works immediately, even if the terminal PATH is not refreshed yet.
-3. **Log in** (when `logged_in` is false). Warn first: "Logging in will sign you out of LINE in the
-   Chrome extension, because LINE allows only one such session. A new terminal window will open
-   where you scan a QR code with your phone, or type your password there. I never see your
-   password." After a yes:
+3. **Log in** (when `logged_in` is false). Warn first: "Logging in adds an extra Android device
+   to your LINE account, and LINE may sign out another LINE login of that same type (for example
+   line-cli on another computer). Your phone and LINE in Chrome stay signed in. A new terminal
+   window will open where you scan a QR code with your phone, or type your password there. I never
+   see your password." After a yes:
    `python "<SKILL_DIR>/scripts/login.py" --yes`
-   (add `--email ADDRESS` for password login; `--headless` on a Linux server without a keyring).
+   (add `--email ADDRESS` for password login, plus `--require-pin` to always verify with a PIN on
+   the phone; `--headless` on a Linux server without a keyring; `--transport chrome` only if the
+   user needs LINE for Chrome sign-in, which LINE ends on 2027-01-26).
    The window closes by itself 3 seconds after a successful login; on failure it stays open with
    the error. It waits up to 5 minutes. Results: `logged_in`, `timeout`, `failed`, `already_logged_in`, or
    `manual` (no window could be opened, for example over SSH: ask the user to run
    `line login` themselves, then re-run `setup.py --check`). Never ask for a password in chat and
    never run `line login` yourself.
 4. **Confirm.** `python "<SKILL_DIR>/scripts/lineq.py" run -- whoami --json` and greet the
-   user by the account name. LINE allows one such session per account, so only one computer can
-   be logged in with line-cli at a time. Sessions renew themselves for about a week at a time, so normally the
-   user logs in once.
+   user by the account name. Another LINE login of the same type (LEGY, an extra Android device) may
+   be signed out by this one, so keep to one computer per account. Sessions renew themselves, so
+   normally the user logs in once. A session saved by line-cli v0.8.0 or earlier still uses LINE for
+   Chrome, which LINE ends on 2027-01-26: `setup.py --doctor` flags it (`transport`); before then
+   ask the user, then `line logout` (a write: needs their yes) and log in again.
 
-If something is odd later, `setup.py --doctor` checks everything and gives a plain-language fix for
-each problem. More detail (login methods, Linux, updates) is in
+If something is odd later, start with `python "<SKILL_DIR>/scripts/lineq.py" run -- doctor --json`
+(line's own check: version, storage, session and transport, sign-in, keys, clock, watcher; it
+changes nothing and each failing check has a next step), then `setup.py --doctor`, which checks
+everything and gives a plain-language fix for each problem. More detail (login methods, Linux, updates) is in
 [references/setup.md](references/setup.md); read it when setup fails or the OS is Linux.
 
 ## Everyday use: read
@@ -168,8 +176,9 @@ it is. Do not send it to third-party services.
 
 ## Write actions: confirm first, once
 
-`send`, `react`, `unsend`, `logout`, `update` (without `--check`) and `auth migrate` change things
-for real. Read [references/safety.md](references/safety.md) before the first write in a session.
+`send`, `read` (read receipts: others see "Read"), `react`, `unsend`, `invites accept|reject`,
+`contacts block|unblock`, `logout`, `update` (without `--check`) and `auth migrate` change things
+for real. Never use `line read` just to "clear" unread counts; list unread chats with `chats --unread`. Read [references/safety.md](references/safety.md) before the first write in a session.
 
 1. Resolve the target chat (above) and, for react or unsend, read the messages to get the exact
    message ID.
@@ -186,7 +195,7 @@ for real. Read [references/safety.md](references/safety.md) before the first wri
      lineq forwards stdin automatically when the `line` arguments contain `--stdin`. stdin is not trimmed, so a trailing newline is part of the message. Add `--reply-to MESSAGE_ID`
      to reply.
    - **End-to-end encryption is required by default.** lineq adds `--require-e2ee` to every
-     `send`. Without it, line v0.5.0 silently falls back to HTTPS/TLS when LINE reports that a chat
+     `send`. Without it, line (since v0.5.0) silently falls back to HTTPS/TLS when LINE reports that a chat
      has no end-to-end encryption (Letter Sealing), and LINE can then read the message. If the send
      fails with `encryption_required`, nothing was sent: tell the user that this chat has no
      end-to-end encryption and that LINE could read the message. Only after an explicit yes to
@@ -200,6 +209,10 @@ for real. Read [references/safety.md](references/safety.md) before the first wri
    - Unsend: `run --yes -- unsend CHAT_ID --message MESSAGE_ID --json`. Irreversible, own messages
      only; line finds it within 10 pages / 1000 messages / 30 s of history
      (`message_not_found` or `lookup_incomplete` otherwise).
+   - Read receipt: `run --yes -- read CHAT_ID [--message MESSAGE_ID] --json`. Others in the chat see
+     "Read". Group invitations: `run -- invites --json` lists them (a read); `run --yes -- invites
+     accept|reject GROUP_ID --json` (full group ID, checked against the pending list). Block:
+     `run --yes -- contacts block|unblock USER_MID --json`. Show the user who or what it affects first.
 4. **Never retry.** Writes get exactly one attempt. If the result is an error or the response was
    lost (timeout, exit 130/143), the message may still have gone out: read the recent messages
    first and tell the user what you find. Only try again after a new explicit yes
@@ -209,11 +222,11 @@ for real. Read [references/safety.md](references/safety.md) before the first wri
    after the user confirms again. This happens while `watch.py` is syncing.
 
 Sending works (verified live on v0.4.0: text to a direct chat; on v0.5.0: text, a mention after an
-emoji, @All and a reply to an older message in a group; all end-to-end encrypted). Known upstream
-limit on v0.4.0, not re-tested on v0.5.0: `send` fails for some peers whose Letter Sealing key is an
-old version (LINE rejects it, shown only as a generic "request failed"). Tell the user it was NOT
-sent, do not retry, and suggest sending from the LINE app
-([references/errors.md](references/errors.md), "Known upstream bugs").
+emoji, @All and a reply to an older message in a group; on v0.9.0: text to a group; all end-to-end
+encrypted). v0.9.0 fixes the older upstream failure where `send` to a contact whose LINE app uses an
+older Letter Sealing key version failed with a generic "request failed" (not re-tested against such
+a peer). If a send still fails that way, tell the user it was NOT sent, do not retry, and suggest
+sending from the LINE app ([references/errors.md](references/errors.md), "Known upstream bugs").
 
 ### Replying to a specific message
 
@@ -309,12 +322,15 @@ like spam to LINE and get the account restricted; say so if the list is long.
 ## Errors
 
 On failure `error.kind` says what happened and `error.message` is safe to show in plain words.
-The common ones: `not_logged_in` (run the login step), `busy` (another `line` is using the session;
-reads retry automatically), `session_replaced` (see below), `ambiguous_name` (resolve the name first), `attachment_expired`,
+The common ones: `not_logged_in` (run the login step), `authentication_failed` (LINE rejected the
+saved session's token refresh: retrying does not help, the user must log in again), `busy` (another `line` is using the session;
+reads retry automatically), `session_replaced` (see below), `ambiguous_name` and `name_not_found`
+(resolve the name first; the error may list similar names with full IDs: ask, never pick),
+`read_only` (a write was refused by read-only mode, nothing happened), `attachment_expired`,
 `attachment_too_large`, `storage_*` (needs the user: keyring or consent, see
 [references/errors.md](references/errors.md)). `session_replaced` ("LINE session was invalidated or replaced by another client"): say plainly that
-another computer, or LINE in Chrome, took over the account's single session. **Ask the user before
-logging in again**: doing so here signs that other device out. Do not run `login.py` until they
+another login of the same type, or the phone's settings, ended the saved session. **Ask the user before
+logging in again**: a new login may sign out another LINE login of that type. Do not run `login.py` until they
 say yes. Report errors briefly and suggest the next step;
 do not paste raw output. If `setup.py --check` shows the installed `line` version differs from
 `documented_line_version`, mention that flags may have changed and prefer `line help`.
@@ -354,7 +370,7 @@ The summary JSON has `chat`, `chat_id`, `archive_dir`, `messages_md`, `new_messa
 - `warnings`: relay anything that matters. An archive inside a git repository is a privacy risk:
   tell the user to move `archive_root` outside the repo, and never stage or commit archive files.
 
-Sync only reads from LINE. The first sync of a chat reads one page (the latest 100 messages)
+Sync only reads from LINE (it runs `line` with `--read-only`). The first sync of a chat reads one page (the latest 100 messages)
 unless `--backfill` is given. LINE serves only the history still available to this client; there
 is no guaranteed full history. It is
 safe to run before every question about a chat, and the user can also ask for it directly
@@ -363,7 +379,8 @@ safe to run before every question about a chat, and the user can also ask for it
 
 ## Live archive and VIP notifications: watch.py
 
-`watch.py` is a long-running process: it runs `line watch --json`, appends every new message of an
+`watch.py` is a long-running process: it runs `line --read-only watch --json` (always `--json`, so
+a terminal never switches it to readable lines), appends every new message of an
 **archived chat** to the same archive `sync.py` uses (de-duplicated by message ID), and shortly
 afterwards updates that chat's `messages.md` **from the local files, without calling `line`**
 (so plain text messages leave LINE's session free). A full sync (which does call `line`) runs

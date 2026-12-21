@@ -1067,7 +1067,7 @@ def main(argv: list[str] | None = None) -> int:
     log(f"watching with {located.path}; archive: {config.archive_root}; archiving {scope}")
     log("Ctrl-C to stop")
     reason, error = loop.run(
-        lambda: runner.start_line(located.path, ["watch", "--json"]),
+        lambda: runner.start_line(located.path, runner.read_only_args(["watch", "--json"])),
         duration=args.duration,
         max_restarts=args.max_restarts,
     )

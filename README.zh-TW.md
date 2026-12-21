@@ -73,7 +73,7 @@ npx skills add timliudev/line-cli-skills
 ### 快速上手
 
 1. 在 Claude Code 中可以這樣說，例如：「幫我看一下 LINE 群組 Family 有沒有新訊息。」
-2. 第一次使用時，Claude 會檢查 `line` 是否存在，用白話說明它將安裝什麼，並請你同意。接著會請你登入：會開啟一個新的終端機視窗，讓你用手機掃描 QR Code。**登入會讓 LINE 的 Chrome 擴充功能登出。**
+2. 第一次使用時，Claude 會檢查 `line` 是否存在，用白話說明它將安裝什麼，並請你同意。接著會請你登入：會開啟一個新的終端機視窗，讓你用手機掃描 QR Code。**登入會在你的 LINE 帳號新增一台額外的 Android 裝置，並可能讓同類型的另一個 LINE 登入（例如另一台電腦上的 line-cli）登出；手機與 Chrome 版 LINE 不受影響。**
 3. 之後照常提問即可：讀取聊天室、查找聯絡人、「Anna 傳的那支影片在講什麼？」（需要 `media-digest`），或「回覆 Anna 說 OK」。任何發送、回應表情或收回訊息的動作，每次都會先與你確認。
 
 詳細說明、設定與疑難排解，請見[使用指南](docs/GUIDE.zh-TW.md)。
@@ -84,12 +84,12 @@ npx skills add timliudev/line-cli-skills
 
 - **已實測**（真實 LINE 帳號，**僅限 Windows**）：引導式安裝、登入、聊天室名稱解析、同步與存檔、附件下載、群組名稱。
 - **macOS 與 Linux：** 只有單元測試，尚未在真實的 macOS 或 Linux 機器上試過。
-- **發送可正常使用**（已在 Windows、line-cli v0.4.0 實測：文字訊息成功送達一對一聊天室，並為端對端加密；v0.5.0 也已在群組實測，包含 @提及、@All 與回覆較舊的訊息）。只有對方的 Letter Sealing 金鑰是舊版時才會失敗（LINE 以 TalkException 86 拒絕，上游不會降版重試；這個失敗尚未在目前固定的 v0.5.0 上重新測試）。此時訊息不會送出，Claude 會明確告訴你「沒有送出」，請改用 LINE App 傳送。回覆（`--reply-to`）走同一條發送路徑，但未另外實測。回應表情與收回已實作（每次都需確認），尚未實測。從 v0.5.0 起，若 LINE 回報聊天室沒有端對端加密，`line` 會自動改走 HTTPS/TLS（沒有端對端加密，LINE 讀得到內容）；本技能預設擋下這種情況（`--require-e2ee`）：發送會以 `encryption_required` 失敗、什麼都不會送出，只有你明確同意，Claude 才會在沒有端對端加密下發送。
+- **發送可正常使用**（已在 Windows、line-cli v0.4.0 實測：文字訊息成功送達一對一聊天室，並為端對端加密；v0.5.0 也已在群組實測，包含 @提及、@All 與回覆較舊的訊息；v0.9.0 也實測了傳文字到群組）。只有對方的 Letter Sealing 金鑰是舊版時才會失敗（LINE 以 TalkException 86 拒絕，上游不會降版重試；目前固定的 v0.9.0 已在上游修正這個問題，但尚未用這類對象重新測試）。此時訊息不會送出，Claude 會明確告訴你「沒有送出」，請改用 LINE App 傳送。回覆（`--reply-to`）走同一條發送路徑，但未另外實測。回應表情與收回已實作（每次都需確認），尚未實測。從 v0.5.0 起，若 LINE 回報聊天室沒有端對端加密，`line` 會自動改走 HTTPS/TLS（沒有端對端加密，LINE 讀得到內容）；本技能預設擋下這種情況（`--require-e2ee`）：發送會以 `encryption_required` 失敗、什麼都不會送出，只有你明確同意，Claude 才會在沒有端對端加密下發送。
 - **media-digest：** 關鍵影格擷取是用 ffmpeg 產生的合成媒體測試的，尚未用真實錄影測試。語音轉文字轉接器（faster-whisper、whisper.cpp、OpenAI 相容服務、自訂指令）**尚未**對真實的引擎或服務執行過；它們的單元測試只使用模擬（fake）物件。
 - **Evals：** 7 個 plugin eval（[docs/EVALS.md](docs/EVALS.md)）各執行過一次（每個案例跑 3 次），7 個全數通過。它們檢查的是 skill 的觸發與寫入前先詢問的行為，並不涉及 LINE 本身。
 - **已知限制：** 上游 `chats --search` 失敗時，名稱搜尋只涵蓋活躍聊天室（使用指南的疑難排解表另有兩項相關修正）。
 - **@提及：** 可以真正提及對方：Claude 會用 `line members` 查出成員並組出提及（群組也支援 @All）；只輸入純文字的「@名字」仍不會通知任何人。
-- **已知限制：** 一次只能一台裝置。LINE 每個帳號只允許一個 Chrome 類型的工作階段，所以在第二台電腦用 line-cli 登入，第一台就會被登出（之後會出現「LINE session was invalidated or replaced by another client」）。Claude 重新登入前會先詢問你，因為那會讓另一台裝置登出。
+- **已知限制：** 一次只能一台裝置。LINE 會把 line-cli 的登入顯示為一台額外的 Android 裝置，並可能登出同類型的另一個登入，所以在第二台電腦用 line-cli 登入，第一台可能會被登出（之後會出現「LINE session was invalidated or replaced by another client」）。Claude 重新登入前會先詢問你，因為那可能讓另一台裝置登出。用 line-cli v0.8.0 或更早版本存下的登入仍是 Chrome 版 LINE，LINE 會在 2027-01-26 終止它；`setup.py --doctor` 會標示出來，要切換就得先 `line logout` 再重新登入（Claude 會先詢問）。
 
 詳見[使用指南](docs/GUIDE.zh-TW.md)與[變更紀錄](CHANGELOG.md)。
 

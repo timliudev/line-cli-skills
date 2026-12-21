@@ -55,9 +55,9 @@ When you first ask about LINE, Claude runs a check and then walks you through wh
    - Windows: the official PowerShell installer, to `%LOCALAPPDATA%\line-cli\bin`.
    - macOS: Homebrew (`brew install kongesque/tap/line-cli`) if you have it, otherwise the official shell installer, to `~/.local/bin`.
    - Linux: the official shell installer, to `~/.local/bin`.
-   - The installer script and the program are fixed to a specific tested release (v0.5.0) and verified by checksum (Homebrew installs the tap's current release instead, so it cannot be pinned). It works right away, without reopening your terminal.
+   - The installer script and the program are fixed to a specific tested release (v0.9.0) and verified by checksum (Homebrew installs the tap's current release instead, so it cannot be pinned). It works right away, without reopening your terminal.
    - On Linux desktops the system keyring packages may be missing. Claude shows you the `sudo` command and you run it yourself; Claude never uses `sudo`.
-2. **Log in.** Claude warns you first: **logging in signs you out of the LINE Chrome extension**, because LINE allows one such session at a time. After your yes, a new terminal window opens. Scan the QR code with LINE on your phone, or sign in with email and password typed into that window. Claude never sees your password. The login window closes by itself 3 seconds after success; if it fails it stays open with the error until you press Enter. It waits up to five minutes and confirms with your account name. If no window can be opened (for example over SSH), Claude gives you the one command to run yourself.
+2. **Log in.** Claude warns you first: **logging in adds an extra Android device to your LINE account and may sign out another LINE login of that type** (for example line-cli on another computer); your phone and LINE in Chrome stay signed in. After your yes, a new terminal window opens. Scan the QR code with LINE on your phone, or sign in with email and password typed into that window. Claude never sees your password. The login window closes by itself 3 seconds after success; if it fails it stays open with the error until you press Enter. It waits up to five minutes and confirms with your account name. If no window can be opened (for example over SSH), Claude gives you the one command to run yourself.
 3. **Done.** The session is stored in your operating system's secure storage and renews itself, about every week, so you normally log in only once. Logging in again is needed only if LINE signs the session out.
 
 An unofficial client carries a risk to your account (see the README). Using a spare account is wise.
@@ -159,11 +159,11 @@ Ask Claude to "run the LINE doctor". It runs `setup.py --doctor` from the plugin
 | Symptom | What to do |
 | --- | --- |
 | "line not found" | Let Claude run the guided install, or check `line_path` in your config |
-| "not logged in" | Ask Claude to log you in; remember it signs out the Chrome extension |
+| "not logged in" | Ask Claude to log you in; remember it may sign out another LINE login of the same type (an extra Android device) |
 | Login window did not open | Run `line login` yourself in a terminal, then ask Claude to check again |
 | Linux: keyring missing or locked | Install the packages Claude shows (`libsecret-tools`, `gnome-keyring`) and unlock the keyring; for servers see the headless option in `references/setup.md` |
 | "busy" | Another `line` command is running; wait a moment (reads retry automatically) |
-| "LINE session was invalidated or replaced by another client" | Another computer (or LINE in Chrome) took over your single session. Claude explains this and asks before logging in again here, because that signs the other device out |
+| "LINE session was invalidated or replaced by another client" | LINE ended the saved session, for example because another login of the same type replaced it. Claude explains this and asks before logging in again here, because that can sign the other device out |
 | Video has frames but no transcript | No speech-to-text engine is ready: ask Claude to list and set one up |
 | "needs ffmpeg" | Install ffmpeg (see above), then run again |
 | Transcript failed on a long recording with a cloud service | Audio over 25 MB is not split yet; use a local engine |
@@ -174,7 +174,7 @@ Ask Claude to "run the LINE doctor". It runs `setup.py --doctor` from the plugin
 | Archive warning about a git repository | Set `archive_root` (or `LINE_SKILL_ARCHIVE`) to a folder outside the repository |
 | Searching a chat name fails with "LINE request failed" | Upstream names every chat, including inactive ones, in one go and one failure stops it. Claude falls back to your active chats and says so; inactive chats are not found by name, use the full ID |
 | Group messages show truncated IDs instead of names | Non-friend group members cannot be looked up as contacts. Sync reads their names from the chat text instead and caches them; if a name is still missing, the person has not written inside the messages that were read |
-| Sending to one particular person always fails with "LINE request failed" | Known limit: sending works in general, but that person's Letter Sealing key is an old version, so LINE rejects it (error 10051 / 86, "e2ee or version mismatch"; seen on v0.4.0, not re-tested on v0.5.0) and upstream does not fall back. Nothing was sent; Claude says so and does not retry. Send that message from the LINE app. Reading the chat still works |
+| Sending to one particular person always fails with "LINE request failed" | Known limit: sending works in general, but that person's Letter Sealing key is an old version, so LINE rejects it (error 10051 / 86, "e2ee or version mismatch"; seen on v0.4.0; fixed upstream in v0.9.0 but not re-tested against such a peer) and upstream does not fall back. Nothing was sent; Claude says so and does not retry. Send that message from the LINE app. Reading the chat still works |
 | Sending fails with `encryption_required` | The chat has no end-to-end encryption, and the skill does not send without it by default. Nothing was sent. Claude tells you; only if you explicitly agree does it send again without E2EE (over HTTPS/TLS, so LINE can read the content), otherwise send it from the LINE app |
 | `chats --search` or looking up group member names fails with "LINE request failed" | Upstream bug: one deleted account or non-friend member in the batch makes LINE's contact lookup fail. Already worked around (active chats only, names read from the chat text), see the two rows above |
 | Windows install fails with a `tar` error under Git Bash | Git's GNU tar cannot read `C:` paths. The installer now puts Windows' own System32 first on PATH for the install; if you install by hand, run it from PowerShell |

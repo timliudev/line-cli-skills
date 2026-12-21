@@ -1,6 +1,6 @@
 # line-cli safety rules
 
-Matches line-cli v0.5.0 (verified 2026-10-20)
+Matches line-cli v0.9.0 (checked 2026-12-21 against the v0.9.0 docs and source)
 
 These rules govern how an agent uses `line` on a real personal LINE account. LINE is a live
 service: a sent message, a reaction, or an unsend reaches other people, cannot be taken back in
@@ -34,13 +34,20 @@ Permission does not carry over to later actions.
 | `broadcast.py --yes` (many `line send` calls) | Delivers the same message to every listed chat, one after another. A failed run that is repeated duplicates the message for everyone who already got it. | The dry run's complete resolved list (name, type, ID of every recipient), the exact text (or file name and size) and the pause between sends. Run `--yes --plan HASH` (the plan is required) only after an explicit yes to exactly that; never re-run a failed broadcast; offer the `not_attempted` remainder as a new, separately confirmed broadcast. See [watch.md](watch.md). |
 | `line react` (add or `--remove`) | Visible to the other members of the chat. | Chat name and ID, target message (sender, a short excerpt, the message ID), and the reaction (or removal). |
 | `line unsend` | Removes a message for everyone. Irreversible. The CLI does not ask for confirmation when called with flags (only in interactive mode, `actions.go:74-82`). | Chat name and ID, the message ID and its excerpt, and that it will be removed for all members. |
-| `line login` (any method) | Replaces the saved session. LINE allows one Chrome-style session at a time, so this can sign out the LINE Chrome extension or another Chrome-style client (`internal/cli/login.go:88-90`). | That the existing session will be replaced, and which method (QR or `--email`). Login needs a human at a terminal anyway. |
-| `line logout` | Removes the local session. The account stays active on the phone, but this device must log in again. | That it deletes the local session only and does not revoke it on LINE (`docs/CLI.md:489`). |
+| `line read` | Sends a read receipt: everyone in the chat sees "Read". The only command that does. | Chat name and ID, and which message (or "up to the newest message from someone else"). Never run it just to clear unread counts. |
+| `line invites accept\|reject GROUP_ID` | Joins a group, or declines the invitation. | Group name and full ID (from `line invites`) and the action. |
+| `line contacts block\|unblock USER_MID` | Changes who can contact the user. | Contact name and MID, and the action. |
+| `line login` (any method) | Replaces the saved session. Since v0.9.0 it signs in through LEGY: LINE shows an extra Android device and may sign out another LINE login of that type (the phone and LINE for Chrome stay signed in). `--transport chrome` replaces the Chrome-style session instead. | That the existing session will be replaced, that the other login of that type may be signed out, and which method (QR or `--email`). Login needs a human at a terminal anyway. |
+| `line logout` | Ends this login. Since v0.8.0 it revokes the session on LINE (the account stays active on the phone) and deletes the local one; this device must log in again. `--local-only` only deletes the local copy. | That the session will be revoked on LINE (or only deleted locally with `--local-only`) and that the next use needs a new login. |
 | `line update` (without `--check`) | Downloads and replaces the executable (`internal/cli/update.go:56-65`). | Current and latest version, installation method, and that the watcher and other commands must be stopped first. Use `line update --check --json` first. |
 | `line auth migrate --storage=headless` | Moves the session to another storage backend (Linux only). Requires typing `yes` (`auth.go:108-113`). | That it moves the local session, requires stopping watchers, and cannot be undone by the agent. |
 
-Read-only or local-only commands (`whoami`, `contacts`, `chats`, `members`, `messages`, `download`, `watch`,
-`auth status`, `update --check`, `version`, `help`) do not need a confirmation step for the act itself.
+Read-only or local-only commands (`whoami`, `contacts` (lookups and `--blocked`), `chats`, `members`, `messages`,
+`invites` (list), `download`, `watch`, `doctor`, `auth status`, `update --check`, `version`, `help`,
+`completion`) do not need a confirmation step for the act itself. The skill runs them with the global
+`--read-only` switch (line v0.6.0+), so the CLI refuses any remote change even if a command were
+misclassified (`read_only` error). Writes never get that switch; `lineq.py run` refuses every write
+without `--yes`.
 `download` writes a new local file, so confirm the output path when the user did not give one.
 
 ## Confirmation protocol

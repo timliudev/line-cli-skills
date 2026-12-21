@@ -334,9 +334,12 @@ def test_vip_config_and_cli_resolution(fake_line, archive_root):
     config, _ = load_config_safe()
     fake_line.scenario(
         [
-            rule(["chats", "--search", "Team", "--json"], stdout=[
-                {"id": CHAT, "type": 0, "unread_count": 0, "name": "Team", "updated_at": 1}
-            ]),
+            rule(
+                ["chats", "--search", "Team", "--json"],
+                stdout=[
+                    {"id": CHAT, "type": 0, "unread_count": 0, "name": "Team", "updated_at": 1}
+                ],
+            ),
             rule(["contacts", "--search", "Team", "--json"], stdout=[]),
             rule(["chats", "--search", "Nobody", "--json"], stdout=[]),
             rule(["contacts", "--search", "Nobody", "--json"], stdout=[]),
@@ -364,11 +367,11 @@ def test_notifier_uses_powershell_toast_with_text_in_env_not_in_script():
         return Completed(0)
 
     notifier = watch.Notifier(windows=True, run=run, emit=logs.append)
-    assert notifier.notify("Team <&>", "Alice: '\"hi\"\x07") is True
-    (cmd, kwargs), = calls
+    assert notifier.notify("Team <&>", 'Alice: \'"hi"\x07') is True
+    ((cmd, kwargs),) = calls
     assert "-EncodedCommand" in cmd and "Team" not in " ".join(cmd)
     assert kwargs["env"]["LINE_SKILL_TOAST_TITLE"] == "Team <&>"
-    assert kwargs["env"]["LINE_SKILL_TOAST_BODY"] == "Alice: '\"hi\" "  # control char removed
+    assert kwargs["env"]["LINE_SKILL_TOAST_BODY"] == 'Alice: \'"hi" '  # control char removed
     assert logs == []
 
 
@@ -537,8 +540,10 @@ def test_main_archives_events_from_the_subprocess_and_syncs(fake_line, archive_r
         )
     )
     fake_line.scenario(
-        watch_rules(messages_rule([msg(1, 0, "hello", ALICE), msg(2, 1, "again", BOB)]),
-                    stdout=events + "\n")
+        watch_rules(
+            messages_rule([msg(1, 0, "hello", ALICE), msg(2, 1, "again", BOB)]),
+            stdout=events + "\n",
+        )
     )
     code = watch.main(
         ["--archive", CHAT, "--max-restarts", "0", "--settle", "0", "--no-initial-sync"]
@@ -553,6 +558,8 @@ def test_main_archives_events_from_the_subprocess_and_syncs(fake_line, archive_r
     assert [r["id"] for r in read_jsonl(folder / "messages.jsonl")] == ["1", "2"]
     assert "again" in (folder / "messages.md").read_text(encoding="utf-8")  # the sync rendered it
     assert ["watch", "--json"] in fake_line.argv_calls()
+    # watch only reads: it runs under the global --read-only and always asks for NDJSON
+    assert ["--read-only", "watch", "--json"] in fake_line.raw_argv_calls()
 
 
 def test_main_exits_3_when_another_watcher_runs(fake_line, archive_root, capsys):
@@ -669,10 +676,19 @@ def test_a_pause_separates_chats_in_one_sync_run(archive_root, no_waiting):
 
 def test_vip_notifies_for_an_unarchived_chat_without_touching_the_disk(archive_root, fake_line):
     fake_line.scenario(
-        [rule(prefix=["contacts", "--mid"], stdout=[
-            {"mid": ALICE, "effectiveDisplayName": "Alice", "displayName": "Alice",
-             "status": "resolved"}
-        ])]
+        [
+            rule(
+                prefix=["contacts", "--mid"],
+                stdout=[
+                    {
+                        "mid": ALICE,
+                        "effectiveDisplayName": "Alice",
+                        "displayName": "Alice",
+                        "status": "resolved",
+                    }
+                ],
+            )
+        ]
     )
     notifier = RecordingNotifier()
     loop = make_loop(archive_root, archive_all=False, vip={CHAT: "Team"}, notifier=notifier)
@@ -688,9 +704,7 @@ def test_default_settle_is_relaxed_to_free_the_session():
 
 
 def test_main_ignores_unarchived_chats_by_default(fake_line, archive_root, capsys):
-    fake_line.scenario(
-        watch_rules(stdout=json.dumps(event(msg(1, 0, "secret", ALICE))) + "\n")
-    )
+    fake_line.scenario(watch_rules(stdout=json.dumps(event(msg(1, 0, "secret", ALICE))) + "\n"))
     code = watch.main(["--max-restarts", "0", "--settle", "0", "--no-notify"])
     out = json.loads(capsys.readouterr().out)
     assert code == 1 and out["ignored_messages"] == 1 and out["messages_archived"] == 0
@@ -705,8 +719,17 @@ def test_main_archive_all_is_an_explicit_opt_in(fake_line, archive_root, capsys)
             stdout=json.dumps(event(msg(1, 0, "x", ALICE))) + "\n",
         )
     )
-    watch.main(["--archive-all", "--max-restarts", "0", "--settle", "0", "--no-initial-sync",
-                "--no-notify"])
+    watch.main(
+        [
+            "--archive-all",
+            "--max-restarts",
+            "0",
+            "--settle",
+            "0",
+            "--no-initial-sync",
+            "--no-notify",
+        ]
+    )
     out = json.loads(capsys.readouterr().out)
     assert out["messages_archived"] == 1 and archive_dir(archive_root)
 

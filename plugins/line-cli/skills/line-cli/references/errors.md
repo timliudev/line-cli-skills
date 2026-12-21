@@ -1,6 +1,7 @@
 # line-cli exit codes and error messages
 
-Matches line-cli v0.5.0 (verified 2026-10-20)
+Matches line-cli v0.9.0 (checked 2026-12-21 against the v0.9.0 source and docs; the skill's own
+classification of these strings is covered by tests)
 
 Upstream sources: `cmd/line/signals.go:51-77` (exit mapping), `internal/session/storage_control.go:76-152`
 (`StorageReason` and `StorageExitCode`), `internal/messaging/*.go`, `internal/cli/*.go`,
@@ -41,6 +42,9 @@ Important: `line watch` on a second instance exits 1 (`another line watch is alr
 
 ## How to decide what to do after a failure
 
+0. When the cause is unclear, run `line doctor --json` first (`lineq.py run -- doctor --json`). It
+   changes nothing and each non-passing check has a next step.
+
 1. Exit 0 with `Cancelled.` on stderr: the user declined or cancelled. Nothing changed.
 2. Exit 1 on a read (`whoami`, `chats`, `contacts`, `messages`, `download`, `auth status`): safe to
    show the error. Retrying a read is fine, but do not loop. Two tries is a reasonable limit.
@@ -77,8 +81,8 @@ message list and inform the user. Do not resend the file as a new message until 
 
 | Stderr message (abridged) | Exit | What to do |
 | --- | --- | --- |
-| `no chat or contact has that exact name; use line chats --search NAME or line contacts --search NAME --show-ids` | 1 | Search with `line chats --search NAME --show-ids`, then pass the full ID. |
-| `N chats or contacts have that name; use --show-ids with line chats or line contacts and choose a full ID` | 1 | Ambiguous name. Ask the user to choose from the listed IDs. Do not guess. |
+| `no chat or contact is named "X"; use line chats --search NAME ...` (v0.5.0: `no chat or contact has that exact name`) | 1 | Kind `name_not_found`. From v0.6.0 without a terminal it continues `; similar: NAME (Group C...), ...` with up to five similar names and full IDs. Ask the user which one (never pick), or search with `line chats --search NAME --show-ids`, then pass the full ID. |
+| `N chats or contacts are named "X": NAME (Direct u...), ... Use a full ID` (v0.5.0: `N chats or contacts have that name`) | 1 | Kind `ambiguous_name`. Ask the user to choose from the listed IDs. Do not guess. |
 | `provide a chat ID or exact name; run line chats to find one` | 1 | Empty or control-character selector. Supply a valid one. |
 | `use a LINE chat ID from line chats or line contacts` | 1 | The `id:` form or the ID does not match the expected pattern. Use the exact ID from `line chats --json`. |
 | `use a numeric message ID from line messages` | 1 | Message IDs are digits only. Copy from `--show-ids` or `--json`. |
@@ -151,7 +155,8 @@ message list and inform the user. Do not resend the file as a new message until 
 | Stderr message (abridged) | Exit | What to do |
 | --- | --- | --- |
 | `download supports image, video, audio, and file messages only` | 1 | Not an attachment. Choose a message with status `attachment`. |
-| `downloads from external media URLs are not supported` | 1 | Cannot download this message. Tell the user. |
+| `downloads from external media URLs are not supported` (v0.5.0 only) | 1 | Since v0.8.0 non-encrypted external `DOWNLOAD_URL` media can be downloaded; see the next three rows. |
+| `encrypted attachments cannot use an external media URL` / `external media URL is blocked by network safety policy` / `external media download failed ...` / `... exceeded the redirect limit` | 1 | Kind `attachment_external`. The attachment is never fetched unencrypted or from a private address. Tell the user. |
 | `attachment exceeds the CLI limit of 20 MiB` | 1 | Too large for the CLI. |
 | `attachment is no longer available from LINE` | 1 | Object expired or removed. Tell the user. |
 | `LINE is still processing this attachment; try again later` | 1 | Retry later. Downloads are reads, so a retry is allowed. |
@@ -165,7 +170,12 @@ message list and inform the user. Do not resend the file as a new message until 
 | --- | --- | --- |
 | `no saved LINE session; run line login` | 1 | Ask the user to run `line login` in a terminal. |
 | `LINE session was logged out; run line login` | 1 | The session was invalidated by LINE. The user must log in again. |
-| `LINE session was invalidated or replaced by another client; run line login` | 1 | Kind `session_replaced`. LINE allows one Chrome-style session per account: another computer running line-cli, or LINE in Chrome, took over. Ask the user before logging in again, because that signs the other device out. Not retryable. |
+| `LINE session was invalidated or replaced by another client; run line login` | 1 | Kind `session_replaced`. LINE ended the saved session, for example because another login of the same type replaced it (LEGY: an extra Android device; a Chrome session: another Chrome-style client). Ask the user before logging in again: a new login may sign out another LINE login of that type. Not retryable. |
+| `LINE rejected the token refresh; run line login ...` / `LINE rejected authentication` / `LINE request requires authentication; ... run line login` | 1 | Kind `authentication_failed` (JSON code `authentication_failed` since v0.7.0; it was `remote_failed`). Retrying does not help: the user must log in again. The saved session is not marked invalid. |
+| `Read-only mode is on (--read-only or LINE_CLI_READ_ONLY); X was not attempted.` | 1 | Kind `read_only` (JSON code `read_only`, stage `preparation`). Nothing happened. The skill only passes `--read-only` on reads, so this means a write was attempted through a read path, or `LINE_CLI_READ_ONLY` is set in the environment: tell the user. |
+| `LINE_CLI_READ_ONLY must be 1, true, 0, or false` | 1 | The environment variable has another value; every command fails until it is fixed. |
+| `LINE rejected the recipient's Letter Sealing key ... nothing was sent; retry line send` (code `e2ee_receiver_key_rejected`) / `group membership changed during key registration; nothing was sent; retry line send` (code `group_member_mismatch`) | 1 | Kinds `e2ee_receiver_key_rejected`, `group_member_mismatch` (v0.8.0). Nothing was sent. Tell the user; one new `send` only after a new yes. |
+| `unknown option --X; did you mean --Y?` / `unknown command ...` | 1 | Kind `usage` (v0.6.0 suggestions). With `--read-only` in the argv and `unknown command`, the installed `line` is older than v0.6.0: update it. |
 | `a LINE session is already saved; run login in a terminal to confirm replacement, or use --force` | 1 | Non-interactive login refuses to replace a session. Ask the user. Use `--force` only with explicit approval. |
 | `QR login and headless enrollment require an interactive terminal. LINE was not contacted` | 1 | Login cannot run from an agent. Ask the user to run it. |
 | `login requires an interactive terminal for password input` | 1 | Email login also needs a terminal. |
@@ -217,7 +227,10 @@ the matching code. Read `reason` in that object (see json-schema.md).
 
 ## Known upstream bugs
 
-Confirmed live on line-cli v0.4.0 with a debug build; not re-tested on v0.5.0. Decision: parked, no
+Confirmed live on line-cli v0.4.0 with a debug build; not re-tested on v0.5.0. **Fixed upstream in
+v0.9.0** ("Encrypted 1:1 messages and files now use the Letter Sealing version LINE negotiates with
+the recipient"); this skill has not re-tested a peer with an old key, so keep the advice below as the
+fallback if a send to such a peer still fails. Decision: parked, no
 upstream issue or PR for now. Both hide their cause behind the generic `LINE request failed; check your connection and LINE
 account settings`, so a "connection" message here is usually not a connection problem.
 
@@ -254,7 +267,7 @@ with `messages --details --json`. Only the case below fails.
 
 ## Quick reference: what not to retry
 
-- Writes: `send`, `react`, `unsend`, file upload, `login`, `logout`, `auth migrate`, `update`
-  install. Never loop on these. Check state first, then ask the user.
-- Reads: `whoami`, `contacts`, `chats`, `members`, `messages`, `download`, `watch` (reconnects itself), `auth status`,
+- Writes: `send`, `read`, `react`, `unsend`, `invites accept|reject`, `contacts block|unblock`, file
+  upload, `login`, `logout`, `auth migrate`, `update` install. Never loop on these. Check state first, then ask the user.
+- Reads: `whoami`, `contacts`, `chats`, `members`, `messages`, `invites` (list), `doctor`, `download`, `watch` (reconnects itself), `auth status`,
   `update --check`. A single bounded retry is fine. Exit 75 on a read is the only case that calls for waiting.

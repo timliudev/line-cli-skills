@@ -43,15 +43,14 @@ EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_USER = 0, 1, 2, 3
 
 # SHA-256 of scripts/install-release.{ps1,sh} at the pinned tag (git show TAG:path | sha256sum).
 # Re-compute both whenever LINE_CLI_VERSION is bumped.
+# The two installer scripts are byte-identical from v0.4.0 through v0.9.0 (checked with git show).
+_INSTALLER_SHA256 = {
+    "install-release.ps1": "7bf73c2db8d8c5e2156d58b69ddc897446dd8775019057362803679c4c47e2f9",
+    "install-release.sh": "8a515241793147330c1c491f65271dee034c6bfe8184de3b4ce5b015b7bceb92",
+}
 PINNED_SCRIPT_SHA256 = {
-    "v0.5.0": {
-        "install-release.ps1": "7bf73c2db8d8c5e2156d58b69ddc897446dd8775019057362803679c4c47e2f9",
-        "install-release.sh": "8a515241793147330c1c491f65271dee034c6bfe8184de3b4ce5b015b7bceb92",
-    },
-    "v0.4.0": {
-        "install-release.ps1": "7bf73c2db8d8c5e2156d58b69ddc897446dd8775019057362803679c4c47e2f9",
-        "install-release.sh": "8a515241793147330c1c491f65271dee034c6bfe8184de3b4ce5b015b7bceb92",
-    },
+    tag: dict(_INSTALLER_SHA256)
+    for tag in ("v0.9.0", "v0.8.0", "v0.7.0", "v0.6.0", "v0.5.0", "v0.4.0")
 }
 MAX_SCRIPT_BYTES = 256 * 1024
 TAG_RE = re.compile(r"^v\d+\.\d+\.\d+$")
@@ -316,8 +315,8 @@ def explain_plan(plan: dict[str, Any]) -> list[str]:
             "SHA256SUMS file and aborts if it differs."
         )
     lines.append(
-        "It does not log you in. Logging in is a separate step and signs the LINE "
-        "Chrome extension out."
+        "It does not log you in. Logging in is a separate step: it adds an extra Android "
+        "device to your LINE account and may sign out another LINE login of that type."
     )
     return lines
 
@@ -528,6 +527,40 @@ def _writable(path: Path) -> tuple[bool, Path]:
     return True, probe
 
 
+CHROME_END = "2027-01-26"
+
+
+def session_transport(binary: str) -> str | None:
+    """``legy`` / ``chrome`` from ``line doctor --offline --json`` (v0.6.0+), else None.
+
+    ``--offline`` reads only local state: no network and no token refresh.
+    """
+    result = runner.run_line(["doctor", "--offline", "--json"], binary=binary, timeout=30)
+    data = result.data if isinstance(result.data, dict) else {}
+    for check in data.get("checks") or []:
+        if isinstance(check, dict) and check.get("id") == "session":
+            details = check.get("details")
+            transport = details.get("transport") if isinstance(details, dict) else None
+            return transport if isinstance(transport, str) and transport else None
+    return None
+
+
+def _transport_item(binary: str) -> dict[str, Any]:
+    transport = session_transport(binary)
+    if transport == "chrome":
+        return _item(
+            "transport",
+            "warn",
+            f"The saved session uses LINE for Chrome, which LINE ends on {CHROME_END}.",
+            "Before then ask the user to switch: `line logout`, then `python login.py --yes` "
+            "(signs in through LEGY; see references/setup.md for what that affects).",
+            transport=transport,
+        )
+    if transport == "legy":
+        return _item("transport", "ok", "The saved session uses LEGY.", transport=transport)
+    return _item("transport", "skip", "No saved session transport to report.")
+
+
 def run_doctor(config, config_error: str | None) -> tuple[dict[str, Any], int]:
     os_name = current_os()
     items: list[dict[str, Any]] = []
@@ -598,14 +631,15 @@ def run_doctor(config, config_error: str | None) -> tuple[dict[str, Any], int]:
         state, result = runner.check_login(binary=located.path)
         if state == "logged_in":
             items.append(_item("login", "ok", "Logged in."))
+            items.append(_transport_item(located.path))
         elif state == "logged_out":
             items.append(
                 _item(
                     "login",
                     "fail",
                     "Not logged in.",
-                    "python login.py --yes  (opens a terminal; tell the user it signs "
-                    "the LINE Chrome extension out)",
+                    "python login.py --yes  (opens a terminal; tell the user it adds an extra "
+                    "Android device and may sign out another LINE login of that type)",
                 )
             )
         else:
@@ -615,9 +649,9 @@ def run_doctor(config, config_error: str | None) -> tuple[dict[str, Any], int]:
                     _item(
                         "login",
                         "fail",
-                        "The LINE session was replaced by another client (another computer or "
-                        "Chrome LINE).",
-                        "Ask the user first: logging in again here signs the other device out.",
+                        "The LINE session was invalidated or replaced by another client.",
+                        "Ask the user first: a new login may sign out another LINE login of the "
+                        "same type (an extra Android device on LEGY).",
                     )
                 )
             else:
